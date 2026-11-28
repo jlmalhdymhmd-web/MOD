@@ -86,6 +86,7 @@ import com.example.util.stringsFor
 import com.example.viewmodel.ModAiViewModel
 import com.example.viewmodel.ModViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -107,7 +108,7 @@ private const val ROUTE_ADMIN_DASHBOARD = "admin_dashboard"
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
+        runCatching { configureAppCheck(this, intent) }
         enableEdgeToEdge()
         setContent {
             ModRootApp()
@@ -119,7 +120,12 @@ class MainActivity : ComponentActivity() {
 private fun ModRootApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
+    val credentialManager = remember { runCatching { CredentialManager.create(context) }.getOrNull() }
+    val firebaseReady = remember {
+        runCatching {
+            FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+        }.getOrDefault(false)
+    }
 
     val isDarkTheme by remember {
         context.modPrefsDataStore.data.map { it[KEY_DARK_THEME] ?: false }
@@ -151,11 +157,64 @@ private fun ModRootApp() {
         }
     }
 
+    CompositionLocalProvider(
+        LocalAppLanguage provides appLang,
+        LocalAppStrings provides appStrings,
+        LocalLayoutDirection provides layoutDirection
+    ) {
+        ModTheme(darkTheme = isDarkTheme, themeKey = activeThemeKey) {
+            if (!firebaseReady) {
+                Scaffold { innerPadding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        ModBrandLogo(size = 56.dp)
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = if (appLang == AppLanguage.AR) {
+                                "تعذر تهيئة خدمات Firebase. تأكد من إعداد ملف google-services.json للتطبيق."
+                            } else {
+                                "Firebase services failed to initialize. Please verify app Firebase configuration."
+                            },
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                ModFirebaseRootContent(
+                    credentialManager = credentialManager,
+                    isDarkTheme = isDarkTheme,
+                    onThemeKeyChanged = { activeThemeKey = it },
+                    onToggleTheme = toggleTheme,
+                    onToggleLanguage = toggleLanguage
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModFirebaseRootContent(
+    credentialManager: CredentialManager?,
+    isDarkTheme: Boolean,
+    onThemeKeyChanged: (String) -> Unit,
+    onToggleTheme: () -> Unit,
+    onToggleLanguage: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val currentUser by remember { Firebase.auth.authStateFlow() }
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+        .collectAsStateWithLifecycle(initialValue = runCatching { Firebase.auth.currentUser }.getOrNull())
 
     LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null) {
+        val signedIn = runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+        if (!signedIn) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -166,45 +225,42 @@ private fun ModRootApp() {
         }
     }
 
+    LaunchedEffect(currentUser) {
+        if (currentUser == null) {
+            onThemeKeyChanged("EMERALD_CLASSIC")
+        }
+    }
+
     var pendingPhoneReg by remember { mutableStateOf<PendingPhoneRegistration?>(null) }
 
-    CompositionLocalProvider(
-        LocalAppLanguage provides appLang,
-        LocalAppStrings provides appStrings,
-        LocalLayoutDirection provides layoutDirection
-    ) {
-        ModTheme(darkTheme = isDarkTheme, themeKey = activeThemeKey) {
-            val user = currentUser
-            if (user == null) {
-                activeThemeKey = "EMERALD_CLASSIC"
-                AuthScreen(
-                    onAuthSuccessWithPending = { pending ->
-                        pendingPhoneReg = pending
-                    },
-                    onToggleLanguage = toggleLanguage
-                )
-            } else {
-                key(user.uid) {
-                    AuthenticatedModFlow(
-                        uid = user.uid,
-                        displayName = user.displayName.orEmpty(),
-                        email = user.email.orEmpty(),
-                        pendingRegistration = pendingPhoneReg,
-                        onClearPendingRegistration = { pendingPhoneReg = null },
-                        isDarkTheme = isDarkTheme,
-                        onThemeKeyChanged = { activeThemeKey = it },
-                        onToggleTheme = toggleTheme,
-                        onToggleLanguage = toggleLanguage,
-                        onSignOut = {
-                            pendingPhoneReg = null
-                            signOutUser(
-                                credentialManager = credentialManager,
-                                scope = scope
-                            )
-                        }
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(
+            onAuthSuccessWithPending = { pending ->
+                pendingPhoneReg = pending
+            },
+            onToggleLanguage = onToggleLanguage
+        )
+    } else {
+        key(user.uid) {
+            AuthenticatedModFlow(
+                uid = user.uid,
+                displayName = user.displayName.orEmpty(),
+                email = user.email.orEmpty(),
+                pendingRegistration = pendingPhoneReg,
+                onClearPendingRegistration = { pendingPhoneReg = null },
+                isDarkTheme = isDarkTheme,
+                onThemeKeyChanged = onThemeKeyChanged,
+                onToggleTheme = onToggleTheme,
+                onToggleLanguage = onToggleLanguage,
+                onSignOut = {
+                    pendingPhoneReg = null
+                    signOutUser(
+                        credentialManager = credentialManager,
+                        scope = scope
                     )
                 }
-            }
+            )
         }
     }
 }

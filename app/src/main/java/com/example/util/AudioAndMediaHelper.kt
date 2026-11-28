@@ -104,16 +104,23 @@ object MediaEncodingHelper {
     }
 
     fun calculateCacheSizeBytes(context: Context): Long {
-        fun dirSize(dir: File?): Long {
-            if (dir == null || !dir.exists()) return 0L
-            return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        return try {
+            fun dirSize(dir: File?): Long {
+                if (dir == null || !dir.exists()) return 0L
+                return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            }
+            dirSize(context.cacheDir) + dirSize(context.externalCacheDir)
+        } catch (_: Throwable) {
+            0L
         }
-        return dirSize(context.cacheDir) + dirSize(context.externalCacheDir)
     }
 
     fun clearAppCache(context: Context) {
-        context.cacheDir?.listFiles()?.forEach { it.deleteRecursively() }
-        context.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+        try {
+            context.cacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+            context.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+        } catch (_: Throwable) {
+        }
     }
 }
 
