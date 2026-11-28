@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,9 +49,11 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -89,6 +95,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -117,6 +124,7 @@ import com.example.ui.theme.ModEmeraldSoft
 import com.example.ui.theme.ModGold
 import com.example.ui.theme.ModObsidian
 import com.example.util.AppLanguage
+import com.example.util.DiscoveredFriend
 import com.example.util.LocalAppLanguage
 import com.example.util.LocalAppStrings
 import com.example.viewmodel.ModAiViewModel
@@ -152,13 +160,43 @@ fun HomeShellScreen(
     onOpenAdmin: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     val strings = LocalAppStrings.current
     val lang = LocalAppLanguage.current
     var activeTab by remember { mutableStateOf(HomeTab.CHATS) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var showHiddenAdminDialog by remember { mutableStateOf(false) }
 
+    var hasContactsPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasContactsPermission = granted
+        if (granted) {
+            viewModel.syncDeviceContacts(context, userPrivate.countryCode)
+            viewModel.showFeedback(
+                if (lang == AppLanguage.AR) "تمت مزامنة جهات الاتصال بنجاح" else "Contacts synced successfully"
+            )
+        } else {
+            viewModel.showFeedback(
+                if (lang == AppLanguage.AR) "يمكنك تفعيل إذن جهات الاتصال لاحقاً لاكتشاف أصدقائك" else "Enable Contacts permission anytime to discover friends"
+            )
+        }
+    }
+
+    LaunchedEffect(hasContactsPermission, userPrivate.countryCode) {
+        if (hasContactsPermission) {
+            viewModel.syncDeviceContacts(context, userPrivate.countryCode)
+        }
+    }
+
     val directoryState by viewModel.directoryState.collectAsStateWithLifecycle()
+    val discoveredFriends by viewModel.discoveredContactsState.collectAsStateWithLifecycle()
+    val contactsSyncBusy by viewModel.contactsSyncBusy.collectAsStateWithLifecycle()
     val chatsState by viewModel.chatsState.collectAsStateWithLifecycle()
     val groupsState by viewModel.groupsState.collectAsStateWithLifecycle()
     val channelsState by viewModel.channelsState.collectAsStateWithLifecycle()
@@ -169,6 +207,14 @@ fun HomeShellScreen(
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
     val callSeconds by viewModel.callSeconds.collectAsStateWithLifecycle()
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
+
+    val requestOrSyncContacts: () -> Unit = {
+        if (hasContactsPermission) {
+            viewModel.syncDeviceContacts(context, userPrivate.countryCode)
+        } else {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(feedback) {
@@ -406,7 +452,24 @@ fun HomeShellScreen(
                             HomeTab.CHATS -> ChatsListTab(
                                 chatsState = chatsState,
                                 directory = (directoryState as? UiState.Success)?.data.orEmpty(),
+                                discoveredFriends = discoveredFriends,
+                                hasContactsPermission = hasContactsPermission,
+                                contactsSyncBusy = contactsSyncBusy,
                                 userPrivate = userPrivate,
+                                onSyncContacts = requestOrSyncContacts,
+                                onStartChatWithPeer = { peer ->
+                                    viewModel.recordProfileView(peer.userId)
+                                    viewModel.openDirectChat(userPrivate.displayName, peer.userId, peer.displayName) { id ->
+                                        onOpenChat(
+                                            DirectChat(
+                                                id = id,
+                                                userId = userPrivate.userId,
+                                                participantIds = listOf(userPrivate.userId, peer.userId),
+                                                participantNames = mapOf(userPrivate.userId to userPrivate.displayName, peer.userId to peer.displayName)
+                                            )
+                                        )
+                                    }
+                                },
                                 onOpenSavedMessages = {
                                     viewModel.openDirectChat(
                                         userPrivate.displayName,
@@ -431,7 +494,11 @@ fun HomeShellScreen(
                             )
                             HomeTab.CONTACTS -> ContactsTab(
                                 directoryState = directoryState,
+                                discoveredFriends = discoveredFriends,
+                                hasContactsPermission = hasContactsPermission,
+                                contactsSyncBusy = contactsSyncBusy,
                                 userPrivate = userPrivate,
+                                onSyncContacts = requestOrSyncContacts,
                                 onStartChat = { peer ->
                                     viewModel.recordProfileView(peer.userId)
                                     viewModel.openDirectChat(userPrivate.displayName, peer.userId, peer.displayName) { id ->
@@ -517,7 +584,12 @@ fun HomeShellScreen(
 private fun ChatsListTab(
     chatsState: UiState<List<DirectChat>>,
     directory: List<DirectoryUser>,
+    discoveredFriends: List<DiscoveredFriend>,
+    hasContactsPermission: Boolean,
+    contactsSyncBusy: Boolean,
     userPrivate: UserPrivate,
+    onSyncContacts: () -> Unit,
+    onStartChatWithPeer: (DirectoryUser) -> Unit,
     onOpenSavedMessages: () -> Unit,
     onOpenChat: (DirectChat) -> Unit,
     onOpenModAi: () -> Unit,
@@ -679,6 +751,107 @@ private fun ChatsListTab(
                 }
             }
 
+            // Automatic Contacts Discovery Banner / Matched Friends
+            if (!hasContactsPermission) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = ModEmeraldSoft.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSyncContacts() }
+                            .testTag("sync_contacts_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Default.Contacts, contentDescription = null, tint = ModEmerald)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(strings.syncContactsBtn, fontWeight = FontWeight.Bold, color = ModObsidian)
+                                Text(
+                                    text = if (lang == AppLanguage.AR) "اعثر على أصدقائك المسجلين برقم الهاتف تلقائياً" else "Automatically match friends using MOOD by phone number",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ModObsidian.copy(alpha = 0.78f)
+                                )
+                            }
+                            Icon(Icons.Default.Sync, contentDescription = null, tint = ModEmerald)
+                        }
+                    }
+                }
+            } else if (discoveredFriends.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${strings.syncedFriendsTitle} (${discoveredFriends.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = ModEmerald
+                            )
+                            TextButton(onClick = onSyncContacts, enabled = !contactsSyncBusy) {
+                                Text(if (lang == AppLanguage.AR) "تحديث" else "Refresh", color = ModEmerald)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            discoveredFriends.forEach { friend ->
+                                Card(
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                    modifier = Modifier
+                                        .width(132.dp)
+                                        .clickable { onStartChatWithPeer(friend.directoryUser) }
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        ModAvatar(
+                                            name = friend.directoryUser.displayName,
+                                            avatarBase64 = friend.directoryUser.avatarBase64,
+                                            size = 44.dp,
+                                            online = friend.directoryUser.online && friend.directoryUser.showOnlineStatus
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = friend.contactName,
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            VerifiedBadgeIcon(
+                                                isVerified = (friend.directoryUser.isPremium || friend.directoryUser.verifiedBadge),
+                                                size = 13.dp
+                                            )
+                                        }
+                                        Text(
+                                            text = "@${friend.directoryUser.username}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ModEmerald,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             when (chatsState) {
                 is UiState.Loading -> item {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -770,13 +943,21 @@ private fun ChatsListTab(
 @Composable
 private fun ContactsTab(
     directoryState: UiState<List<DirectoryUser>>,
+    discoveredFriends: List<DiscoveredFriend>,
+    hasContactsPermission: Boolean,
+    contactsSyncBusy: Boolean,
     userPrivate: UserPrivate,
+    onSyncContacts: () -> Unit,
     onStartChat: (DirectoryUser) -> Unit,
     onStartCall: (DirectoryUser, String) -> Unit,
     onToggleBlock: (DirectoryUser, Boolean) -> Unit
 ) {
     val lang = LocalAppLanguage.current
+    val strings = LocalAppStrings.current
     var query by remember { mutableStateOf("") }
+    val discoveredMap = remember(discoveredFriends) {
+        discoveredFriends.associateBy({ it.directoryUser.userId }, { it.contactName })
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         OutlinedTextField(
@@ -788,6 +969,25 @@ private fun ContactsTab(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
         )
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onSyncContacts,
+            enabled = !contactsSyncBusy,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().testTag("contacts_tab_sync_button")
+        ) {
+            Icon(Icons.Default.Sync, contentDescription = null, tint = ModEmerald, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (hasContactsPermission) {
+                    if (lang == AppLanguage.AR) "تحديث جهات الاتصال (${discoveredFriends.size} متطابق)" else "Refresh Contacts (${discoveredFriends.size} matched)"
+                } else {
+                    strings.syncContactsBtn
+                },
+                color = ModEmerald,
+                fontWeight = FontWeight.Bold
+            )
+        }
         Spacer(Modifier.height(12.dp))
         when (directoryState) {
             is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -797,12 +997,16 @@ private fun ContactsTab(
             is UiState.Success -> {
                 val users = directoryState.data.filter {
                     it.userId != userPrivate.userId &&
-                        (query.isBlank() || it.displayName.contains(query, ignoreCase = true) || it.username.contains(query, ignoreCase = true))
-                }
+                        (query.isBlank() ||
+                            it.displayName.contains(query, ignoreCase = true) ||
+                            it.username.contains(query, ignoreCase = true) ||
+                            (discoveredMap[it.userId]?.contains(query, ignoreCase = true) == true))
+                }.sortedByDescending { discoveredMap.containsKey(it.userId) }
+
                 if (users.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            text = if (lang == AppLanguage.AR) "لا يوجد مستخدمون آخرون ظاهرون حالياً. ادعُ أصدقاءك للانضمام لـ MOD!" else "No other users in directory yet. Invite friends to join MOD!",
+                            text = if (lang == AppLanguage.AR) "لا يوجد مستخدمون آخرون ظاهرون حالياً. ادعُ أصدقاءك للانضمام لـ MOOD!" else "No other users in directory yet. Invite friends to join MOOD!",
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -810,9 +1014,12 @@ private fun ContactsTab(
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(users, key = { it.userId }) { peer ->
                             val isBlocked = peer.userId in userPrivate.blockedUserIds
+                            val contactMatchName = discoveredMap[peer.userId]
                             Card(
                                 shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (contactMatchName != null) ModEmeraldSoft.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface
+                                ),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                 modifier = Modifier.fillMaxWidth().clickable { onStartChat(peer) }
                             ) {
@@ -831,13 +1038,21 @@ private fun ContactsTab(
                                             Text(peer.displayName, fontWeight = FontWeight.Bold)
                                             VerifiedBadgeIcon(isVerified = (peer.isPremium || peer.verifiedBadge), size = 16.dp)
                                         }
-                                        Text("@${peer.username} • ${peer.profileViews} ${LocalAppStrings.current.views}", style = MaterialTheme.typography.bodySmall, color = ModEmerald)
+                                        if (contactMatchName != null) {
+                                            Text(
+                                                text = if (lang == AppLanguage.AR) "📱 في جهات اتصالك: $contactMatchName" else "📱 In your contacts: $contactMatchName",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = ModEmerald,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Text("@${peer.username} • ${peer.profileViews} ${strings.views}", style = MaterialTheme.typography.bodySmall, color = ModEmerald)
                                         if (peer.bio.isNotBlank()) {
                                             Text(peer.bio, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                     IconButton(onClick = { onStartCall(peer, "VOICE") }) {
-                                        Icon(Icons.Default.Call, contentDescription = LocalAppStrings.current.voiceCall, tint = ModEmerald)
+                                        Icon(Icons.Default.Call, contentDescription = strings.voiceCall, tint = ModEmerald)
                                     }
                                     IconButton(onClick = { onToggleBlock(peer, isBlocked) }) {
                                         Icon(

@@ -98,6 +98,7 @@ class ModUserAndChatRepository(
         avatarBase64: String? = null,
         twoFactorEnabled: Boolean = false,
         twoFactorPin: String = "",
+        backupEmail: String = "",
         privacyLastSeen: String = "EVERYONE",
         privacyOnline: String = "EVERYONE",
         privacyAvatar: String = "EVERYONE",
@@ -123,32 +124,46 @@ class ModUserAndChatRepository(
             val existingDir = dirRef.get().await()
 
             val email = auth.currentUser?.email.orEmpty().take(120)
+            val cleanBackupEmail = backupEmail.trim().take(120)
             val cleanPhone = phone.trim().take(30)
             val cleanDial = countryCode.trim().take(10).ifBlank { "+249" }
             val phoneHash = SecurityHashHelper.hashPhone(cleanDial, cleanPhone)
 
+            val cleanPin = twoFactorPin.trim()
+            val pinEnabled = twoFactorEnabled && cleanPin.length >= 4
+            val pinSalt = if (pinEnabled) SecurityHashHelper.generateSaltHex(16) else ""
+            val pinHash = if (pinEnabled) SecurityHashHelper.saltedSha256Hex(pinSalt, cleanPin) else ""
+
             if (existingUser.exists()) {
-                userRef.update(
-                    mapOf(
-                        "username" to cleanUsername,
-                        "displayName" to cleanName,
-                        "firstName" to cleanFirst,
-                        "lastName" to cleanLast,
-                        "bio" to bio.trim().take(250),
-                        "phone" to cleanPhone,
-                        "countryCode" to cleanDial,
-                        "email" to email,
-                        "avatarKey" to avatarKey.take(64),
-                        "twoFactorEnabled" to twoFactorEnabled,
-                        "twoFactorPin" to twoFactorPin.take(12),
-                        "privacyLastSeen" to privacyLastSeen,
-                        "privacyOnline" to privacyOnline,
-                        "privacyAvatar" to privacyAvatar,
-                        "privacyCalls" to privacyCalls,
-                        "privacyStories" to privacyStories,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updates = mutableMapOf<String, Any>(
+                    "username" to cleanUsername,
+                    "displayName" to cleanName,
+                    "firstName" to cleanFirst,
+                    "lastName" to cleanLast,
+                    "bio" to bio.trim().take(250),
+                    "phone" to cleanPhone,
+                    "countryCode" to cleanDial,
+                    "email" to email,
+                    "backupEmail" to cleanBackupEmail,
+                    "avatarKey" to avatarKey.take(64),
+                    "twoFactorEnabled" to twoFactorEnabled,
+                    "privacyLastSeen" to privacyLastSeen,
+                    "privacyOnline" to privacyOnline,
+                    "privacyAvatar" to privacyAvatar,
+                    "privacyCalls" to privacyCalls,
+                    "privacyStories" to privacyStories,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanPin.isNotEmpty()) {
+                    updates["pinSalt"] = pinSalt
+                    updates["pinHash"] = pinHash
+                    updates["twoFactorPin"] = ""
+                } else if (!twoFactorEnabled) {
+                    updates["pinSalt"] = ""
+                    updates["pinHash"] = ""
+                    updates["twoFactorPin"] = ""
+                }
+                userRef.update(updates).await()
             } else {
                 val createPrivate = mapOf(
                     "userId" to currentUid,
@@ -160,9 +175,12 @@ class ModUserAndChatRepository(
                     "phone" to cleanPhone,
                     "countryCode" to cleanDial,
                     "email" to email,
+                    "backupEmail" to cleanBackupEmail,
                     "avatarKey" to avatarKey.take(64),
                     "twoFactorEnabled" to twoFactorEnabled,
-                    "twoFactorPin" to twoFactorPin.take(12),
+                    "twoFactorPin" to "",
+                    "pinSalt" to pinSalt,
+                    "pinHash" to pinHash,
                     "privacyLastSeen" to privacyLastSeen,
                     "privacyOnline" to privacyOnline,
                     "privacyAvatar" to privacyAvatar,
@@ -282,15 +300,43 @@ class ModUserAndChatRepository(
         }
     }
 
-    suspend fun updateTwoFactorPin(enabled: Boolean, pin: String): Result<Unit> {
+    suspend fun updateTwoFactorPin(enabled: Boolean, pin: String, backupEmail: String? = null): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}"
+        return try {
+            val currentUid = requireUserId()
+            val cleanPin = pin.trim()
+            val active = enabled && cleanPin.length >= 4
+            val salt = if (active) SecurityHashHelper.generateSaltHex(16) else ""
+            val hash = if (active) SecurityHashHelper.saltedSha256Hex(salt, cleanPin) else ""
+            val updates = mutableMapOf<String, Any>(
+                "twoFactorEnabled" to active,
+                "twoFactorPin" to "",
+                "pinSalt" to salt,
+                "pinHash" to hash,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (backupEmail != null) {
+                updates["backupEmail"] = backupEmail.trim().take(120)
+            }
+            db.collection("users").document(currentUid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBackupEmail(backupEmail: String): Result<Unit> {
         val uid = auth.currentUser?.uid
         val path = "users/${uid ?: "unauthenticated"}"
         return try {
             val currentUid = requireUserId()
             db.collection("users").document(currentUid).update(
                 mapOf(
-                    "twoFactorEnabled" to enabled,
-                    "twoFactorPin" to if (enabled) pin.take(12) else "",
+                    "backupEmail" to backupEmail.trim().take(120),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

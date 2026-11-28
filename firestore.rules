@@ -63,7 +63,10 @@ service cloud.firestore {
              data.get('bio', '').size() <= 250 &&
              data.get('phone', '').size() <= 30 &&
              data.get('email', '').size() <= 120 &&
+             data.get('backupEmail', '').size() <= 120 &&
              data.get('twoFactorPin', '').size() <= 12 &&
+             data.get('pinSalt', '').size() <= 128 &&
+             data.get('pinHash', '').size() <= 128 &&
              data.get('premiumPlan', 'NONE') in ['NONE', 'MONTHLY', 'YEARLY', 'VIP'] &&
              data.get('selectedThemeKey', 'EMERALD_CLASSIC') in ['EMERALD_CLASSIC', 'NILE_GOLD', 'OBSIDIAN_VIP', 'SAVANNA_MINT'] &&
              isValidTimestamp(data.createdAt) &&
@@ -385,8 +388,8 @@ service cloud.firestore {
              (incoming().get('selectedThemeKey', 'EMERALD_CLASSIC') == 'EMERALD_CLASSIC' || existing().isPremium == true) &&
              incoming().diff(existing()).affectedKeys().hasOnly([
                'username', 'displayName', 'firstName', 'lastName', 'bio', 'phone', 'countryCode',
-               'email', 'avatarKey', 'twoFactorEnabled', 'twoFactorPin', 'privacyLastSeen',
-               'privacyOnline', 'privacyAvatar', 'privacyCalls', 'privacyStories',
+               'email', 'backupEmail', 'avatarKey', 'twoFactorEnabled', 'twoFactorPin', 'pinSalt', 'pinHash',
+               'privacyLastSeen', 'privacyOnline', 'privacyAvatar', 'privacyCalls', 'privacyStories',
                'blockedUserIds', 'mutedChatIds', 'selectedThemeKey', 'updatedAt'
              ]);
     }
@@ -453,7 +456,8 @@ service cloud.firestore {
                        incoming().keys().hasAll(['userId', 'username', 'displayName', 'countryCode', 'twoFactorEnabled', 'banned', 'walletBalance', 'isPremium', 'verifiedBadge', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
                          'userId', 'username', 'displayName', 'firstName', 'lastName', 'bio', 'phone',
-                         'countryCode', 'email', 'avatarKey', 'twoFactorEnabled', 'twoFactorPin',
+                         'countryCode', 'email', 'backupEmail', 'avatarKey', 'twoFactorEnabled',
+                         'twoFactorPin', 'pinSalt', 'pinHash',
                          'privacyLastSeen', 'privacyOnline', 'privacyAvatar', 'privacyCalls', 'privacyStories',
                          'blockedUserIds', 'mutedChatIds', 'banned', 'profileViews',
                          'walletBalance', 'lastClaimedTxId', 'isPremium', 'verifiedBadge',

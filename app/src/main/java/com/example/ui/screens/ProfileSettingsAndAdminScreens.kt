@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -125,6 +126,7 @@ fun SettingsAndProfileTab(
     var showEditProfile by remember { mutableStateOf(false) }
     var showChangePhone by remember { mutableStateOf(false) }
     var show2faDialog by remember { mutableStateOf(false) }
+    var showBackupEmailDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showBlockedDialog by remember { mutableStateOf(false) }
     var cacheBytes by remember { mutableLongStateOf(MediaEncodingHelper.calculateCacheSizeBytes(context)) }
@@ -154,7 +156,8 @@ fun SettingsAndProfileTab(
                     avatarKey = userPrivate.avatarKey,
                     avatarBase64 = b64,
                     twoFactorEnabled = userPrivate.twoFactorEnabled,
-                    twoFactorPin = userPrivate.twoFactorPin,
+                    twoFactorPin = "",
+                    backupEmail = userPrivate.backupEmail,
                     privacyLastSeen = userPrivate.privacyLastSeen,
                     privacyOnline = userPrivate.privacyOnline,
                     privacyAvatar = userPrivate.privacyAvatar,
@@ -169,6 +172,7 @@ fun SettingsAndProfileTab(
         var newName by remember { mutableStateOf(userPrivate.displayName) }
         var newUsername by remember { mutableStateOf(userPrivate.username) }
         var newBio by remember { mutableStateOf(userPrivate.bio) }
+        var newBackupEmail by remember { mutableStateOf(userPrivate.backupEmail) }
         AlertDialog(
             onDismissRequest = { showEditProfile = false },
             title = { Text(if (lang == AppLanguage.AR) "تعديل الملف الشخصي" else "Edit Profile", fontWeight = FontWeight.Bold) },
@@ -186,6 +190,14 @@ fun SettingsAndProfileTab(
                         onValueChange = { newUsername = it.filter { c -> c.isLetterOrDigit() || c == '_' }.lowercase().take(30) },
                         label = { Text(strings.usernameLabel) },
                         prefix = { Text("@") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newBackupEmail,
+                        onValueChange = { newBackupEmail = it.trim().take(120) },
+                        label = { Text(strings.backupEmailLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -220,7 +232,8 @@ fun SettingsAndProfileTab(
                                 avatarKey = userPrivate.avatarKey,
                                 avatarBase64 = myDirectory?.avatarBase64,
                                 twoFactorEnabled = userPrivate.twoFactorEnabled,
-                                twoFactorPin = userPrivate.twoFactorPin,
+                                twoFactorPin = "",
+                                backupEmail = newBackupEmail,
                                 privacyLastSeen = userPrivate.privacyLastSeen,
                                 privacyOnline = userPrivate.privacyOnline,
                                 privacyAvatar = userPrivate.privacyAvatar,
@@ -234,6 +247,40 @@ fun SettingsAndProfileTab(
                 ) { Text(strings.save, color = Color.White) }
             },
             dismissButton = { TextButton(onClick = { showEditProfile = false }) { Text(strings.cancel) } }
+        )
+    }
+
+    if (showBackupEmailDialog) {
+        var recoveryEmail by remember { mutableStateOf(userPrivate.backupEmail) }
+        AlertDialog(
+            onDismissRequest = { showBackupEmailDialog = false },
+            title = { Text(strings.backupEmailLabel, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (lang == AppLanguage.AR) "أضف بريداً احتياطياً لاستعادة رمز الدخول السري PIN مجاناً عند نسيانه." else "Set a backup email to recover your 6-digit Security PIN for free if forgotten.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = recoveryEmail,
+                        onValueChange = { recoveryEmail = it.trim().take(120) },
+                        label = { Text(strings.backupEmailLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.updateBackupEmail(recoveryEmail)
+                        showBackupEmailDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ModEmerald)
+                ) { Text(strings.save, color = Color.White) }
+            },
+            dismissButton = { TextButton(onClick = { showBackupEmailDialog = false }) { Text(strings.cancel) } }
         )
     }
 
@@ -285,10 +332,11 @@ fun SettingsAndProfileTab(
 
     if (show2faDialog) {
         var enabled by remember { mutableStateOf(userPrivate.twoFactorEnabled) }
-        var pin by remember { mutableStateOf(userPrivate.twoFactorPin) }
+        var pin by remember { mutableStateOf("") }
+        var recoveryEmail by remember { mutableStateOf(userPrivate.backupEmail) }
         AlertDialog(
             onDismissRequest = { show2faDialog = false },
-            title = { Text(strings.security2fa, fontWeight = FontWeight.Bold) },
+            title = { Text(strings.securityPinLabel, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -302,16 +350,24 @@ fun SettingsAndProfileTab(
                     if (enabled) {
                         OutlinedTextField(
                             value = pin,
-                            onValueChange = { pin = it.filter { d -> d.isDigit() }.take(8) },
-                            label = { Text("PIN (4-8 digits)") },
+                            onValueChange = { pin = it.filter { d -> d.isDigit() }.take(6) },
+                            label = { Text(if (lang == AppLanguage.AR) "رمز PIN جديد (6 أرقام)" else "New Security PIN (6 digits)") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        OutlinedTextField(
+                            value = recoveryEmail,
+                            onValueChange = { recoveryEmail = it.trim().take(120) },
+                            label = { Text(strings.backupEmailLabel) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         TextButton(
                             onClick = {
-                                viewModel.resetTwoFactorPin(false, "")
+                                viewModel.resetTwoFactorPin(false, "", recoveryEmail)
                                 show2faDialog = false
                             }
                         ) {
@@ -323,8 +379,8 @@ fun SettingsAndProfileTab(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (!enabled || pin.length >= 4) {
-                            viewModel.resetTwoFactorPin(enabled, if (enabled) pin else "")
+                        if (!enabled || pin.length == 6) {
+                            viewModel.resetTwoFactorPin(enabled, if (enabled) pin else "", recoveryEmail)
                             show2faDialog = false
                         }
                     },
@@ -373,7 +429,8 @@ fun SettingsAndProfileTab(
                             avatarKey = userPrivate.avatarKey,
                             avatarBase64 = myDirectory?.avatarBase64,
                             twoFactorEnabled = userPrivate.twoFactorEnabled,
-                            twoFactorPin = userPrivate.twoFactorPin,
+                            twoFactorPin = "",
+                            backupEmail = userPrivate.backupEmail,
                             privacyLastSeen = lastSeen,
                             privacyOnline = online,
                             privacyAvatar = avatar,
@@ -554,8 +611,15 @@ fun SettingsAndProfileTab(
                     )
                     HorizontalDivider()
                     SettingActionRow(
+                        icon = Icons.Default.Email,
+                        title = strings.backupEmailLabel,
+                        subtitle = userPrivate.backupEmail.ifBlank { if (lang == AppLanguage.AR) "غير محدد" else "Not set" },
+                        onClick = { showBackupEmailDialog = true }
+                    )
+                    HorizontalDivider()
+                    SettingActionRow(
                         icon = Icons.Default.VerifiedUser,
-                        title = strings.security2fa,
+                        title = strings.securityPinLabel,
                         subtitle = if (userPrivate.twoFactorEnabled) "ON" else "OFF",
                         onClick = { show2faDialog = true }
                     )

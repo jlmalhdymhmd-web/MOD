@@ -14,13 +14,9 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
-import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthOptions
-import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -32,7 +28,12 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.concurrent.TimeUnit
+
+data class PendingPhoneRegistration(
+    val countryCode: String = "+249",
+    val phoneDigits: String = "",
+    val pinDigits: String = ""
+)
 
 object SecurityHashHelper {
     private val secureRandom = SecureRandom()
@@ -58,13 +59,66 @@ object SecurityHashHelper {
         )
     }
 
+    fun verifyUserPin(
+        pinSalt: String,
+        pinHash: String,
+        legacyPlainPin: String,
+        candidatePin: String
+    ): Boolean {
+        val clean = candidatePin.trim()
+        if (clean.isBlank()) return false
+        if (pinSalt.isNotBlank() && pinHash.length == 64) {
+            return verifySaltedPasscode(pinSalt, pinHash, clean)
+        }
+        return legacyPlainPin.isNotBlank() && MessageDigest.isEqual(
+            legacyPlainPin.toByteArray(Charsets.UTF_8),
+            clean.toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    private fun sha256NormalizedE164(e164: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(e164.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     fun hashPhone(countryCode: String, rawPhone: String): String {
-        val cleanDial = countryCode.trim().filter { it.isDigit() || it == '+' }
+        val cleanDial = countryCode.trim().filter { it.isDigit() || it == '+' }.let {
+            if (it.startsWith("+")) it else "+$it"
+        }
         val digits = rawPhone.filter { it.isDigit() }.trimStart('0')
         if (digits.isBlank()) return ""
-        val normalized = "$cleanDial$digits"
-        val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+        return sha256NormalizedE164("$cleanDial$digits")
+    }
+
+    fun hashRawCandidateNumbers(rawPhone: String, defaultCountryCode: String): Set<String> {
+        val stripped = rawPhone.trim().replace(Regex("[\\s\\-().]"), "")
+        if (stripped.isBlank()) return emptySet()
+        val cleanDefaultDial = defaultCountryCode.trim().filter { it.isDigit() || it == '+' }.let {
+            if (it.startsWith("+")) it else "+$it"
+        }.ifBlank { "+249" }
+
+        val candidates = mutableSetOf<String>()
+        when {
+            stripped.startsWith("+") -> {
+                val digits = stripped.drop(1).filter { it.isDigit() }
+                if (digits.length >= 7) candidates.add("+$digits")
+            }
+            stripped.startsWith("00") -> {
+                val digits = stripped.drop(2).filter { it.isDigit() }
+                if (digits.length >= 7) candidates.add("+$digits")
+            }
+            else -> {
+                val allDigits = stripped.filter { it.isDigit() }
+                if (allDigits.length >= 7) {
+                    val noLeadingZero = allDigits.trimStart('0')
+                    if (noLeadingZero.isNotBlank()) {
+                        candidates.add("$cleanDefaultDial$noLeadingZero")
+                    }
+                    candidates.add("+$allDigits")
+                }
+            }
+        }
+        return candidates.map { sha256NormalizedE164(it) }.toSet()
     }
 }
 
@@ -74,71 +128,6 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     }
     addAuthStateListener(listener)
     awaitClose { removeAuthStateListener(listener) }
-}
-
-fun sendPhoneVerificationCode(
-    activity: Activity,
-    e164Phone: String,
-    resendToken: PhoneAuthProvider.ForceResendingToken? = null,
-    onCodeSent: (verificationId: String, token: PhoneAuthProvider.ForceResendingToken?) -> Unit,
-    onAutoVerified: () -> Unit,
-    onError: (String) -> Unit,
-    scope: CoroutineScope
-) {
-    val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-        override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-            scope.launch {
-                try {
-                    Firebase.auth.signInWithCredential(credential).await()
-                    onAutoVerified()
-                } catch (e: Exception) {
-                    Log.e("PhoneAuth", "Auto verification sign-in failed", e)
-                    onError(e.localizedMessage ?: "Verification failed")
-                }
-            }
-        }
-
-        override fun onVerificationFailed(e: FirebaseException) {
-            Log.e("PhoneAuth", "Phone verification failed", e)
-            onError(e.localizedMessage ?: "Failed to send SMS OTP")
-        }
-
-        override fun onCodeSent(
-            verificationId: String,
-            token: PhoneAuthProvider.ForceResendingToken
-        ) {
-            onCodeSent(verificationId, token)
-        }
-    }
-
-    val builder = PhoneAuthOptions.newBuilder(Firebase.auth)
-        .setPhoneNumber(e164Phone)
-        .setTimeout(60L, TimeUnit.SECONDS)
-        .setActivity(activity)
-        .setCallbacks(callbacks)
-    if (resendToken != null) {
-        builder.setForceResendingToken(resendToken)
-    }
-    PhoneAuthProvider.verifyPhoneNumber(builder.build())
-}
-
-fun verifyOtpAndSignIn(
-    verificationId: String,
-    smsCode: String,
-    onSuccess: () -> Unit,
-    onError: (String) -> Unit,
-    scope: CoroutineScope
-) {
-    scope.launch {
-        try {
-            val credential = PhoneAuthProvider.getCredential(verificationId, smsCode.trim())
-            Firebase.auth.signInWithCredential(credential).await()
-            onSuccess()
-        } catch (e: Exception) {
-            Log.e("PhoneAuth", "OTP code verification failed", e)
-            onError(e.localizedMessage ?: "Invalid verification code")
-        }
-    }
 }
 
 fun attemptAutoSignIn(

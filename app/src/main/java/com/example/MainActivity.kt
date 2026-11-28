@@ -76,6 +76,8 @@ import com.example.ui.theme.ModTheme
 import com.example.util.AppLanguage
 import com.example.util.LocalAppLanguage
 import com.example.util.LocalAppStrings
+import com.example.util.PendingPhoneRegistration
+import com.example.util.SecurityHashHelper
 import com.example.util.attemptAutoSignIn
 import com.example.util.authStateFlow
 import com.example.util.configureAppCheck
@@ -164,6 +166,8 @@ private fun ModRootApp() {
         }
     }
 
+    var pendingPhoneReg by remember { mutableStateOf<PendingPhoneRegistration?>(null) }
+
     CompositionLocalProvider(
         LocalAppLanguage provides appLang,
         LocalAppStrings provides appStrings,
@@ -174,7 +178,9 @@ private fun ModRootApp() {
             if (user == null) {
                 activeThemeKey = "EMERALD_CLASSIC"
                 AuthScreen(
-                    onAuthSuccess = {},
+                    onAuthSuccessWithPending = { pending ->
+                        pendingPhoneReg = pending
+                    },
                     onToggleLanguage = toggleLanguage
                 )
             } else {
@@ -183,12 +189,14 @@ private fun ModRootApp() {
                         uid = user.uid,
                         displayName = user.displayName.orEmpty(),
                         email = user.email.orEmpty(),
-                        phoneNumber = user.phoneNumber.orEmpty(),
+                        pendingRegistration = pendingPhoneReg,
+                        onClearPendingRegistration = { pendingPhoneReg = null },
                         isDarkTheme = isDarkTheme,
                         onThemeKeyChanged = { activeThemeKey = it },
                         onToggleTheme = toggleTheme,
                         onToggleLanguage = toggleLanguage,
                         onSignOut = {
+                            pendingPhoneReg = null
                             signOutUser(
                                 credentialManager = credentialManager,
                                 scope = scope
@@ -206,7 +214,8 @@ private fun AuthenticatedModFlow(
     uid: String,
     displayName: String,
     email: String,
-    phoneNumber: String,
+    pendingRegistration: PendingPhoneRegistration?,
+    onClearPendingRegistration: () -> Unit,
     isDarkTheme: Boolean,
     onThemeKeyChanged: (String) -> Unit,
     onToggleTheme: () -> Unit,
@@ -232,10 +241,17 @@ private fun AuthenticatedModFlow(
     val isAdminCapable by modViewModel.isAdminCapable.collectAsStateWithLifecycle()
     val adminPasscodeUnlocked by modViewModel.adminPasscodeUnlocked.collectAsStateWithLifecycle()
 
-    LaunchedEffect(userPrivateState) {
+    LaunchedEffect(userPrivateState, pendingRegistration) {
         val u = (userPrivateState as? UiState.Success)?.data
         if (u != null) {
             onThemeKeyChanged(u.selectedThemeKey)
+            val enteredPin = pendingRegistration?.pinDigits.orEmpty()
+            if (enteredPin.isNotBlank() && !twoFactorUnlocked) {
+                if (SecurityHashHelper.verifyUserPin(u.pinSalt, u.pinHash, u.twoFactorPin, enteredPin)) {
+                    modViewModel.unlockTwoFactor()
+                    onClearPendingRegistration()
+                }
+            }
         }
     }
 
@@ -279,8 +295,9 @@ private fun AuthenticatedModFlow(
                 ProfileSetupScreen(
                     initialName = displayName,
                     initialEmail = email,
-                    initialPhoneNumber = phoneNumber,
-                    onSaveProfile = { username, name, firstName, lastName, bio, phone, dialCode, avatarB64, tfaEnabled, tfaPin ->
+                    pendingRegistration = pendingRegistration,
+                    onSaveProfile = { username, name, firstName, lastName, bio, phone, dialCode, avatarB64, tfaEnabled, tfaPin, backupEmail ->
+                        onClearPendingRegistration()
                         modViewModel.saveUserProfile(
                             username = username,
                             displayName = name,
@@ -292,7 +309,8 @@ private fun AuthenticatedModFlow(
                             avatarKey = "emerald_diamond",
                             avatarBase64 = avatarB64,
                             twoFactorEnabled = tfaEnabled,
-                            twoFactorPin = tfaPin
+                            twoFactorPin = tfaPin,
+                            backupEmail = backupEmail
                         )
                     },
                     onToggleLanguage = onToggleLanguage,
@@ -323,12 +341,15 @@ private fun AuthenticatedModFlow(
                         }
                     }
                 }
-            } else if (userPrivate.twoFactorEnabled && userPrivate.twoFactorPin.isNotBlank() && !twoFactorUnlocked) {
+            } else if (userPrivate.twoFactorEnabled && (userPrivate.pinHash.isNotBlank() || userPrivate.twoFactorPin.isNotBlank()) && !twoFactorUnlocked) {
                 TwoFactorGateScreen(
-                    expectedPin = userPrivate.twoFactorPin,
-                    onUnlocked = { modViewModel.unlockTwoFactor() },
-                    onResetPinWithFreshAuth = { newPin ->
-                        modViewModel.resetTwoFactorPin(newPin.isNotEmpty(), newPin)
+                    userPrivate = userPrivate,
+                    onUnlocked = {
+                        onClearPendingRegistration()
+                        modViewModel.unlockTwoFactor()
+                    },
+                    onResetPinWithFreshAuth = { newPin, recoveryEmail ->
+                        modViewModel.resetTwoFactorPin(newPin.isNotEmpty(), newPin, recoveryEmail)
                     },
                     onSignOut = onSignOut
                 )

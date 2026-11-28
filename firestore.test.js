@@ -51,8 +51,11 @@ function baseUserDoc(uid, username, displayName, past) {
     phone: "912345678",
     countryCode: "+249",
     email: "",
+    backupEmail: "backup@example.com",
     avatarKey: "emerald_diamond",
-    twoFactorEnabled: false,
+    twoFactorEnabled: true,
+    pinSalt: "0123456789abcdef0123456789abcdef",
+    pinHash: "b".repeat(64),
     banned: false,
     profileViews: 0,
     walletBalance: 0,
@@ -79,7 +82,7 @@ test("Unauthenticated user cannot read or write any MOOD collections", async () 
   );
 });
 
-test("User PII isolation, self-mint prevention & directory parity", async () => {
+test("User PII isolation, self-mint prevention, backupEmail & contacts phoneHash discovery", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const past = new Date(Date.now() - 5000);
@@ -101,6 +104,40 @@ test("User PII isolation, self-mint prevention & directory parity", async () => 
   // Valid creation succeeds
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set(baseUserDoc(ALICE_UID, "amina_sdn", "أمينة", past))
+  );
+  await assertSucceeds(
+    aliceDb.collection("directory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      username: "amina_sdn",
+      displayName: "أمينة",
+      bio: "من السودان",
+      phoneHash: "c".repeat(64),
+      avatarKey: "emerald_diamond",
+      online: true,
+      showLastSeen: true,
+      showOnlineStatus: true,
+      discoverable: true,
+      banned: false,
+      isPremium: false,
+      verifiedBadge: false,
+      profileViews: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Alice can update her own backupEmail & pinHash
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      backupEmail: "amina.recovery@example.com",
+      pinHash: "d".repeat(64),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob can discover Alice via phoneHash in directory
+  await assertSucceeds(
+    bobDb.collection("directory").where("discoverable", "==", true).where("phoneHash", "in", ["c".repeat(64)]).get()
   );
 
   // Alice cannot update her own walletBalance upwards or grant herself Premium without paying

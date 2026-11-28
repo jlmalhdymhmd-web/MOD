@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -26,6 +27,9 @@ import com.example.model.TopUpRequest
 import com.example.model.UiState
 import com.example.model.UserPrivate
 import com.example.model.WalletTransaction
+import com.example.util.ContactsDiscoveryHelper
+import com.example.util.DeviceContactEntry
+import com.example.util.DiscoveredFriend
 import com.example.util.SecurityHashHelper
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -208,6 +212,23 @@ class ModViewModel(
     private val _playbackSpeed = MutableStateFlow(1.0f)
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
 
+    private val _deviceContacts = MutableStateFlow<List<DeviceContactEntry>>(emptyList())
+    private val _contactsSyncedOnce = MutableStateFlow(false)
+    val contactsSyncedOnce: StateFlow<Boolean> = _contactsSyncedOnce.asStateFlow()
+
+    private val _contactsSyncBusy = MutableStateFlow(false)
+    val contactsSyncBusy: StateFlow<Boolean> = _contactsSyncBusy.asStateFlow()
+
+    val discoveredContactsState: StateFlow<List<DiscoveredFriend>> =
+        combine(_deviceContacts, directoryState) { deviceContacts, dirState ->
+            val users = (dirState as? UiState.Success)?.data.orEmpty()
+            ContactsDiscoveryHelper.matchDirectoryFriends(deviceContacts, users, currentUserId)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
     private val claimedInFlight = mutableSetOf<String>()
 
     init {
@@ -284,6 +305,20 @@ class ModViewModel(
         }
     }
 
+    fun syncDeviceContacts(context: Context, defaultCountryCode: String = "+249") {
+        if (_contactsSyncBusy.value) return
+        viewModelScope.launch {
+            _contactsSyncBusy.value = true
+            try {
+                val read = ContactsDiscoveryHelper.readDeviceContacts(context, defaultCountryCode)
+                _deviceContacts.value = read
+                _contactsSyncedOnce.value = true
+            } finally {
+                _contactsSyncBusy.value = false
+            }
+        }
+    }
+
     // --- PROFILE & SECURITY ---
     fun saveUserProfile(
         username: String,
@@ -297,6 +332,7 @@ class ModViewModel(
         avatarBase64: String? = null,
         twoFactorEnabled: Boolean = false,
         twoFactorPin: String = "",
+        backupEmail: String = "",
         privacyLastSeen: String = "EVERYONE",
         privacyOnline: String = "EVERYONE",
         privacyAvatar: String = "EVERYONE",
@@ -317,6 +353,7 @@ class ModViewModel(
                     avatarBase64 = avatarBase64,
                     twoFactorEnabled = twoFactorEnabled,
                     twoFactorPin = twoFactorPin,
+                    backupEmail = backupEmail,
                     privacyLastSeen = privacyLastSeen,
                     privacyOnline = privacyOnline,
                     privacyAvatar = privacyAvatar,
@@ -336,8 +373,12 @@ class ModViewModel(
         handleAction({ userChatRepo.updateSelectedTheme(themeKey) }, "Theme updated")
     }
 
-    fun resetTwoFactorPin(enabled: Boolean, newPin: String) {
-        handleAction({ userChatRepo.updateTwoFactorPin(enabled, newPin) }, "Security PIN updated")
+    fun resetTwoFactorPin(enabled: Boolean, newPin: String, backupEmail: String? = null) {
+        handleAction({ userChatRepo.updateTwoFactorPin(enabled, newPin, backupEmail) }, "Security PIN updated")
+    }
+
+    fun updateBackupEmail(backupEmail: String) {
+        handleAction({ userChatRepo.updateBackupEmail(backupEmail) }, "Backup recovery email saved")
     }
 
     fun toggleBlockUser(targetUid: String, currentlyBlocked: Boolean) {

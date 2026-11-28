@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
-import android.app.Activity
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,15 +28,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,13 +50,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,7 +73,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.model.UserPrivate
 import com.example.ui.components.CountryCodePickerDialog
 import com.example.ui.components.GoogleSignInButton
 import com.example.ui.components.ModAvatar
@@ -91,54 +89,31 @@ import com.example.util.CountryCodes
 import com.example.util.LocalAppLanguage
 import com.example.util.LocalAppStrings
 import com.example.util.MediaEncodingHelper
-import com.example.util.sendPhoneVerificationCode
-import com.example.util.verifyOtpAndSignIn
+import com.example.util.PendingPhoneRegistration
+import com.example.util.SecurityHashHelper
+import com.example.util.onGoogleSignInClicked
 import com.google.firebase.Firebase
-import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
-import kotlinx.coroutines.delay
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit,
+    onAuthSuccessWithPending: (PendingPhoneRegistration?) -> Unit,
     onToggleLanguage: () -> Unit
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
     val scope = rememberCoroutineScope()
+    val credentialManager = remember { CredentialManager.create(context) }
     val strings = LocalAppStrings.current
     val lang = LocalAppLanguage.current
 
     var selectedCountry by remember { mutableStateOf(CountryCodes.all.first()) } // Sudan +249 default
     var showCountryPicker by remember { mutableStateOf(false) }
     var phoneDigits by remember { mutableStateOf("") }
-
-    var verificationId by remember { mutableStateOf<String?>(null) }
-    var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
-    var otpCode by remember { mutableStateOf("") }
-    var countdownSec by remember { mutableIntStateOf(0) }
-    var resendSeed by remember { mutableIntStateOf(0) }
+    var pinDigits by remember { mutableStateOf("") }
 
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(verificationId, resendSeed) {
-        if (verificationId != null) {
-            countdownSec = 60
-            while (countdownSec > 0) {
-                delay(1000L)
-                countdownSec -= 1
-            }
-        }
-    }
-
-    if (verificationId != null) {
-        BackHandler {
-            verificationId = null
-            otpCode = ""
-            errorMessage = null
-        }
-    }
+    var showForgotPinHelp by remember { mutableStateOf(false) }
 
     if (showCountryPicker) {
         CountryCodePickerDialog(
@@ -150,42 +125,50 @@ fun AuthScreen(
         )
     }
 
-    val fullE164 = remember(selectedCountry.dialCode, phoneDigits) {
-        val cleaned = phoneDigits.filter { it.isDigit() }.trimStart('0')
-        "${selectedCountry.dialCode}$cleaned"
-    }
-
-    fun triggerSendOtp(token: PhoneAuthProvider.ForceResendingToken? = null) {
-        val cleaned = phoneDigits.filter { it.isDigit() }.trimStart('0')
-        if (cleaned.length < 7) {
-            errorMessage = if (lang == AppLanguage.AR) "أدخل رقم هاتف صحيحاً" else "Please enter a valid phone number"
-            return
-        }
-        if (activity == null) {
-            errorMessage = "Activity context unavailable for SMS verification"
-            return
-        }
-        isBusy = true
-        errorMessage = null
-        sendPhoneVerificationCode(
-            activity = activity,
-            e164Phone = fullE164,
-            resendToken = token,
-            onCodeSent = { vId, newToken ->
-                isBusy = false
-                verificationId = vId
-                resendToken = newToken
-                resendSeed += 1
+    if (showForgotPinHelp) {
+        AlertDialog(
+            onDismissRequest = { showForgotPinHelp = false },
+            title = { Text(strings.forgotPinBtn, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = if (lang == AppLanguage.AR) {
+                        "لاستعادة رمز الدخول السري مجاناً، سجّل الدخول عبر حساب Google المرتبط بحسابك ثم اضغط (نسيت رمز الدخول؟) في شاشة الرمز لإعادة تعيينه عبر البريد الاحتياطي."
+                    } else {
+                        "To recover your 6-digit Security PIN for free, sign in with your linked Google account and tap Forgot Security PIN on the PIN lock screen to verify your backup email and set a new PIN."
+                    }
+                )
             },
-            onAutoVerified = {
-                isBusy = false
-                onAuthSuccess()
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showForgotPinHelp = false
+                        isBusy = true
+                        errorMessage = null
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {
+                                isBusy = false
+                                onAuthSuccessWithPending(null)
+                            },
+                            onAuthError = { msg ->
+                                isBusy = false
+                                errorMessage = msg
+                            },
+                            onAuthCancelled = { isBusy = false },
+                            scope = scope
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ModEmerald)
+                ) {
+                    Text(strings.signInWithGoogle, color = Color.White)
+                }
             },
-            onError = { msg ->
-                isBusy = false
-                errorMessage = msg
-            },
-            scope = scope
+            dismissButton = {
+                TextButton(onClick = { showForgotPinHelp = false }) {
+                    Text(strings.cancel)
+                }
+            }
         )
     }
 
@@ -219,7 +202,7 @@ fun AuthScreen(
 
             Spacer(Modifier.height(12.dp))
             SudaneseAccentBar()
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
 
             Card(
                 modifier = Modifier
@@ -235,7 +218,7 @@ fun AuthScreen(
                         contentDescription = strings.welcomeTitle,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(180.dp)
+                            .height(170.dp)
                             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
                         contentScale = ContentScale.Crop
                     )
@@ -243,6 +226,19 @@ fun AuthScreen(
                         modifier = Modifier.padding(22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Surface(
+                            color = ModEmeraldSoft,
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Text(
+                                text = if (lang == AppLanguage.AR) "✨ مجاني 100% على Spark Plan — بدون رسوم SMS" else "✨ 100% Free Spark Plan — Zero SMS Fees",
+                                color = ModObsidian,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
                         Text(
                             text = strings.welcomeTitle,
                             style = MaterialTheme.typography.headlineMedium,
@@ -258,142 +254,113 @@ fun AuthScreen(
                         )
                         Spacer(Modifier.height(18.dp))
 
-                        if (verificationId == null) {
-                            // Step 1: Country Code Picker + Phone Number
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedButton(
-                                    onClick = { showCountryPicker = true },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .height(56.dp)
-                                        .testTag("auth_country_picker_button")
-                                ) {
-                                    Text("${selectedCountry.flag} ${selectedCountry.dialCode}", fontWeight = FontWeight.Bold)
-                                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-                                }
-                                OutlinedTextField(
-                                    value = phoneDigits,
-                                    onValueChange = { phoneDigits = it.filter { c -> c.isDigit() }.take(15) },
-                                    label = { Text(strings.phoneNumberLabel) },
-                                    placeholder = { Text("912345678") },
-                                    leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = ModEmerald) },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("auth_phone_input")
-                                )
-                            }
-                            Spacer(Modifier.height(14.dp))
-                            Button(
-                                onClick = { triggerSendOtp(null) },
-                                enabled = !isBusy,
+                        // Global Country Code Picker + Phone Number
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { showCountryPicker = true },
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp)
-                                    .testTag("auth_continue_phone_button"),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ModEmerald,
-                                    contentColor = Color.White
-                                )
+                                    .height(56.dp)
+                                    .testTag("auth_country_picker_button")
                             ) {
-                                if (isBusy) {
-                                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
-                                } else {
-                                    Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(strings.continuePhoneBtn, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                }
+                                Text("${selectedCountry.flag} ${selectedCountry.dialCode}", fontWeight = FontWeight.Bold)
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                             }
-                        } else {
-                            // Step 2: 6-digit SMS OTP Verification with Resend Timer
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                TextButton(
-                                    onClick = {
-                                        verificationId = null
-                                        otpCode = ""
-                                        errorMessage = null
-                                    }
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(fullE164, fontWeight = FontWeight.Bold, color = ModEmerald)
-                                }
-                                Text(
-                                    text = if (countdownSec > 0) {
-                                        if (lang == AppLanguage.AR) "إعادة الإرسال خلال ${countdownSec}ث" else "Resend in ${countdownSec}s"
-                                    } else "",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
                             OutlinedTextField(
-                                value = otpCode,
-                                onValueChange = { otpCode = it.filter { c -> c.isDigit() }.take(6) },
-                                label = { Text(strings.otpCodeLabel) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                value = phoneDigits,
+                                onValueChange = { phoneDigits = it.filter { c -> c.isDigit() }.take(15) },
+                                label = { Text(strings.phoneNumberLabel) },
+                                placeholder = { Text("912345678") },
+                                leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = ModEmerald) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_otp_input")
+                                    .weight(1f)
+                                    .testTag("auth_phone_input")
                             )
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = {
-                                    val vId = verificationId ?: return@Button
-                                    if (otpCode.length < 6) {
-                                        errorMessage = if (lang == AppLanguage.AR) "أدخل الرمز المكون من 6 أرقام" else "Enter the 6-digit SMS code"
-                                        return@Button
-                                    }
-                                    isBusy = true
-                                    errorMessage = null
-                                    verifyOtpAndSignIn(
-                                        verificationId = vId,
-                                        smsCode = otpCode,
-                                        onSuccess = {
-                                            isBusy = false
-                                            onAuthSuccess()
-                                        },
-                                        onError = { msg ->
-                                            isBusy = false
-                                            errorMessage = msg
-                                        },
-                                        scope = scope
-                                    )
-                                },
-                                enabled = !isBusy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp)
-                                    .testTag("auth_verify_otp_button"),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = ModEmerald, contentColor = Color.White)
-                            ) {
-                                if (isBusy) {
-                                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
-                                } else {
-                                    Text(strings.verifyOtpBtn, fontWeight = FontWeight.Bold)
-                                }
+                        }
+                        Spacer(Modifier.height(12.dp))
+
+                        // 6-Digit Security PIN
+                        OutlinedTextField(
+                            value = pinDigits,
+                            onValueChange = { pinDigits = it.filter { c -> c.isDigit() }.take(6) },
+                            label = { Text(strings.securityPinLabel) },
+                            placeholder = { Text("••••••") },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = ModEmerald) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_pin_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { showForgotPinHelp = true }) {
+                                Text(strings.forgotPinBtn, color = ModEmerald, fontWeight = FontWeight.SemiBold)
                             }
-                            if (countdownSec == 0) {
-                                TextButton(
-                                    onClick = { triggerSendOtp(resendToken) },
-                                    enabled = !isBusy
-                                ) {
-                                    Text(strings.resendOtpBtn, color = ModEmerald, fontWeight = FontWeight.Bold)
+                        }
+
+                        Button(
+                            onClick = {
+                                val cleanedPhone = phoneDigits.filter { it.isDigit() }.trimStart('0')
+                                if (cleanedPhone.length < 7) {
+                                    errorMessage = if (lang == AppLanguage.AR) "أدخل رقم هاتف صحيحاً" else "Please enter a valid phone number"
+                                    return@Button
                                 }
+                                if (pinDigits.length != 6) {
+                                    errorMessage = if (lang == AppLanguage.AR) "أدخل رمز أمان مكون من 6 أرقام" else "Please enter a 6-digit Security PIN"
+                                    return@Button
+                                }
+                                val pending = PendingPhoneRegistration(
+                                    countryCode = selectedCountry.dialCode,
+                                    phoneDigits = cleanedPhone,
+                                    pinDigits = pinDigits
+                                )
+                                isBusy = true
+                                errorMessage = null
+                                onGoogleSignInClicked(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    onAuthSuccess = {
+                                        isBusy = false
+                                        onAuthSuccessWithPending(pending)
+                                    },
+                                    onAuthError = { msg ->
+                                        isBusy = false
+                                        errorMessage = msg
+                                    },
+                                    onAuthCancelled = { isBusy = false },
+                                    scope = scope
+                                )
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("auth_continue_phone_button"),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ModEmerald,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
+                            } else {
+                                Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.continuePhoneBtn, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                         }
 
@@ -425,7 +392,7 @@ fun AuthScreen(
                         GoogleSignInButton(
                             onAuthSuccess = {
                                 errorMessage = null
-                                onAuthSuccess()
+                                onAuthSuccessWithPending(null)
                             },
                             onAuthError = { msg -> errorMessage = msg }
                         )
@@ -442,7 +409,7 @@ fun AuthScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (lang == AppLanguage.AR) "توثيق Firebase الآمن عبر الهاتف أو Google" else "Secured by Firebase Phone Auth & Google",
+                                text = if (lang == AppLanguage.AR) "حماية مجانية عبر Google ورمز PIN المشفّر" else "Free Firebase Auth via Google & Salted PIN",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -458,7 +425,7 @@ fun AuthScreen(
 fun ProfileSetupScreen(
     initialName: String,
     initialEmail: String,
-    initialPhoneNumber: String = "",
+    pendingRegistration: PendingPhoneRegistration?,
     onSaveProfile: (
         username: String,
         displayName: String,
@@ -469,7 +436,8 @@ fun ProfileSetupScreen(
         countryCode: String,
         avatarBase64: String?,
         twoFactorEnabled: Boolean,
-        twoFactorPin: String
+        twoFactorPin: String,
+        backupEmail: String
     ) -> Unit,
     onToggleLanguage: () -> Unit,
     onSignOut: () -> Unit
@@ -478,18 +446,13 @@ fun ProfileSetupScreen(
     val strings = LocalAppStrings.current
     val lang = LocalAppLanguage.current
 
-    val matchedCountry = remember(initialPhoneNumber) {
-        CountryCodes.all.firstOrNull { initialPhoneNumber.startsWith(it.dialCode) } ?: CountryCodes.all.first()
+    val matchedCountry = remember(pendingRegistration?.countryCode) {
+        val code = pendingRegistration?.countryCode ?: "+249"
+        CountryCodes.all.firstOrNull { it.dialCode == code } ?: CountryCodes.all.first()
     }
     var selectedCountry by remember { mutableStateOf(matchedCountry) }
     var showCountryPicker by remember { mutableStateOf(false) }
-    var phone by remember {
-        mutableStateOf(
-            if (initialPhoneNumber.startsWith(matchedCountry.dialCode)) {
-                initialPhoneNumber.removePrefix(matchedCountry.dialCode).filter { it.isDigit() }
-            } else ""
-        )
-    }
+    var phone by remember { mutableStateOf(pendingRegistration?.phoneDigits.orEmpty()) }
 
     val nameParts = remember(initialName) { initialName.trim().split(" ", limit = 2) }
     var firstName by remember { mutableStateOf(nameParts.getOrNull(0).orEmpty()) }
@@ -500,9 +463,10 @@ fun ProfileSetupScreen(
         )
     }
     var bio by remember { mutableStateOf(if (lang == AppLanguage.AR) "مرحباً بكم في حسابي على MOOD 🇸🇩" else "Hello on MOOD 🇸🇩") }
+    var backupEmail by remember { mutableStateOf(initialEmail) }
     var avatarBase64 by remember { mutableStateOf<String?>(null) }
-    var twoFactorEnabled by remember { mutableStateOf(false) }
-    var twoFactorPin by remember { mutableStateOf("") }
+    var twoFactorEnabled by remember { mutableStateOf(pendingRegistration?.pinDigits?.length == 6) }
+    var twoFactorPin by remember { mutableStateOf(pendingRegistration?.pinDigits.orEmpty()) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -587,7 +551,7 @@ fun ProfileSetupScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                if (initialPhoneNumber.isNotBlank()) {
+                if (!pendingRegistration?.phoneDigits.isNullOrBlank()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -598,7 +562,11 @@ fun ProfileSetupScreen(
                             .padding(10.dp)
                     ) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ModEmerald)
-                        Text("${strings.otpVerified}: $initialPhoneNumber", color = ModObsidian, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${strings.otpVerified}: ${selectedCountry.dialCode}$phone",
+                            color = ModObsidian,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                     Spacer(Modifier.height(10.dp))
                 } else {
@@ -621,7 +589,7 @@ fun ProfileSetupScreen(
                             value = phone,
                             onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(15) },
                             label = { Text(strings.phoneNumberLabel) },
-                            leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = ModEmerald) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             singleLine = true,
                             modifier = Modifier.weight(1f).testTag("phone_input")
@@ -657,6 +625,16 @@ fun ProfileSetupScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
+                    value = backupEmail,
+                    onValueChange = { backupEmail = it.trim().take(120) },
+                    label = { Text(strings.backupEmailLabel) },
+                    leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = ModEmerald) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("backup_email_input")
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
                     value = bio,
                     onValueChange = { bio = it.take(250) },
                     label = { Text(strings.bioLabel) },
@@ -677,7 +655,7 @@ fun ProfileSetupScreen(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = ModEmerald)
-                                Text(strings.security2fa, fontWeight = FontWeight.SemiBold)
+                                Text(strings.securityPinLabel, fontWeight = FontWeight.SemiBold)
                             }
                             Switch(checked = twoFactorEnabled, onCheckedChange = { twoFactorEnabled = it })
                         }
@@ -685,8 +663,8 @@ fun ProfileSetupScreen(
                             Spacer(Modifier.height(8.dp))
                             OutlinedTextField(
                                 value = twoFactorPin,
-                                onValueChange = { twoFactorPin = it.filter { d -> d.isDigit() }.take(8) },
-                                label = { Text(if (lang == AppLanguage.AR) "رمز الحماية PIN (4-8 أرقام)" else "2FA PIN (4-8 digits)") },
+                                onValueChange = { twoFactorPin = it.filter { d -> d.isDigit() }.take(6) },
+                                label = { Text(if (lang == AppLanguage.AR) "رمز الحماية PIN (6 أرقام)" else "Security PIN (6 digits)") },
                                 visualTransformation = PasswordVisualTransformation(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                 singleLine = true,
@@ -704,12 +682,15 @@ fun ProfileSetupScreen(
                 Spacer(Modifier.height(18.dp))
                 Button(
                     onClick = {
-                        if (firstName.isBlank()) {
+                        val cleanedPhone = phone.filter { it.isDigit() }.trimStart('0')
+                        if (cleanedPhone.length < 7) {
+                            validationError = if (lang == AppLanguage.AR) "يرجى إدخال رقم هاتف صحيح لاكتشاف أصدقائك" else "Enter a valid phone number so friends can find you"
+                        } else if (firstName.isBlank()) {
                             validationError = if (lang == AppLanguage.AR) "يرجى إدخال الاسم الأول" else "Please enter your first name"
                         } else if (username.isNotBlank() && username.length < 3) {
                             validationError = if (lang == AppLanguage.AR) "اسم المستخدم يجب أن يكون 3 أحرف على الأقل أو اتركه فارغاً" else "Username must be 3+ chars or leave blank"
-                        } else if (twoFactorEnabled && twoFactorPin.length < 4) {
-                            validationError = if (lang == AppLanguage.AR) "أدخل رمز PIN من 4 أرقام على الأقل" else "Enter a 4+ digit 2FA PIN"
+                        } else if (twoFactorEnabled && twoFactorPin.length < 6) {
+                            validationError = if (lang == AppLanguage.AR) "أدخل رمز PIN من 6 أرقام" else "Enter a 6-digit Security PIN"
                         } else {
                             validationError = null
                             val fullName = listOf(firstName.trim(), lastName.trim()).filter { it.isNotBlank() }.joinToString(" ")
@@ -719,11 +700,12 @@ fun ProfileSetupScreen(
                                 firstName.trim(),
                                 lastName.trim(),
                                 bio,
-                                phone,
+                                cleanedPhone,
                                 selectedCountry.dialCode,
                                 avatarBase64,
                                 twoFactorEnabled,
-                                twoFactorPin
+                                twoFactorPin,
+                                backupEmail
                             )
                         }
                     },
@@ -743,11 +725,14 @@ fun ProfileSetupScreen(
 
 @Composable
 fun TwoFactorGateScreen(
-    expectedPin: String,
+    userPrivate: UserPrivate,
     onUnlocked: () -> Unit,
-    onResetPinWithFreshAuth: (newPin: String) -> Unit,
+    onResetPinWithFreshAuth: (newPin: String, backupEmail: String?) -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember { CredentialManager.create(context) }
     val lang = LocalAppLanguage.current
     val strings = LocalAppStrings.current
     var pin by remember { mutableStateOf("") }
@@ -756,40 +741,88 @@ fun TwoFactorGateScreen(
 
     if (showForgotDialog) {
         val lastSignIn = Firebase.auth.currentUser?.metadata?.lastSignInTimestamp ?: 0L
-        val recentlyAuthenticated = (System.currentTimeMillis() - lastSignIn) <= 300_000L
+        var recentlyAuthenticated by remember {
+            mutableStateOf((System.currentTimeMillis() - lastSignIn) <= 300_000L)
+        }
+        val expectedRecoveryEmail = userPrivate.backupEmail.ifBlank { userPrivate.email }
+        val maskedEmail = remember(expectedRecoveryEmail) {
+            if (expectedRecoveryEmail.contains("@")) {
+                val local = expectedRecoveryEmail.substringBefore("@")
+                val domain = expectedRecoveryEmail.substringAfter("@")
+                "${local.take(2)}***@$domain"
+            } else ""
+        }
+        var confirmEmail by remember { mutableStateOf("") }
         var newPin by remember { mutableStateOf("") }
+        var resetError by remember { mutableStateOf<String?>(null) }
+        var reAuthBusy by remember { mutableStateOf(false) }
+
         AlertDialog(
             onDismissRequest = { showForgotDialog = false },
             title = { Text(strings.forgotPinBtn, fontWeight = FontWeight.Bold) },
             text = {
-                if (recentlyAuthenticated) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            if (lang == AppLanguage.AR) "تم التحقق من جلستك الحديثة. يمكنك تعيين رمز PIN جديد أو تعطيل التحقق بخطوتين:" else "Recent sign-in verified. Enter a new 4-8 digit PIN (or leave blank to disable 2FA):"
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (recentlyAuthenticated) {
+                        if (expectedRecoveryEmail.isNotBlank()) {
+                            Text(
+                                text = if (lang == AppLanguage.AR) {
+                                    "أدخل البريد الاحتياطي المؤكد ($maskedEmail) ثم اختر رمز دخول جديد:"
+                                } else {
+                                    "Confirm your recovery email ($maskedEmail) and set a new 6-digit PIN:"
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedTextField(
+                                value = confirmEmail,
+                                onValueChange = { confirmEmail = it.trim().take(120) },
+                                label = { Text(strings.backupEmailLabel) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Text(
+                                text = if (lang == AppLanguage.AR) {
+                                    "تم التحقق من حسابك عبر Google. أدخل رمز دخول جديد من 6 أرقام:"
+                                } else {
+                                    "Google session verified. Enter a new 6-digit Security PIN (or leave blank to disable):"
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                         OutlinedTextField(
                             value = newPin,
-                            onValueChange = { newPin = it.filter { c -> c.isDigit() }.take(8) },
-                            label = { Text(if (lang == AppLanguage.AR) "رمز PIN جديد (اختياري)" else "New PIN (optional)") },
+                            onValueChange = { newPin = it.filter { c -> c.isDigit() }.take(6) },
+                            label = { Text(if (lang == AppLanguage.AR) "رمز الدخول الجديد (6 أرقام)" else "New 6-digit PIN") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                    } else {
+                        Text(
+                            if (lang == AppLanguage.AR) {
+                                "أعد توثيق حسابك عبر Google (مجاناً) لتأكيد الملكية وإعادة تعيين رمز الدخول السري."
+                            } else {
+                                "Re-verify your Google session (free) to reset your 6-digit Security PIN."
+                            }
+                        )
                     }
-                } else {
-                    Text(
-                        if (lang == AppLanguage.AR) "لحماية حسابك، قم بتسجيل الخروج ثم أعد تسجيل الدخول برقم هاتفك (OTP) أو Google لتتمكن من إعادة تعيين رمز PIN."
-                        else "For security, sign out and sign back in via Phone OTP or Google to reset your 2FA PIN."
-                    )
+                    if (!resetError.isNullOrBlank()) {
+                        Text(resetError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             },
             confirmButton = {
                 if (recentlyAuthenticated) {
                     Button(
                         onClick = {
-                            if (newPin.isEmpty() || newPin.length >= 4) {
-                                onResetPinWithFreshAuth(newPin)
+                            if (expectedRecoveryEmail.isNotBlank() && !confirmEmail.equals(expectedRecoveryEmail, ignoreCase = true)) {
+                                resetError = if (lang == AppLanguage.AR) "البريد الاحتياطي غير مطابق" else "Recovery email does not match"
+                            } else if (newPin.isNotEmpty() && newPin.length != 6) {
+                                resetError = if (lang == AppLanguage.AR) "الرمز يجب أن يكون 6 أرقام" else "PIN must be 6 digits"
+                            } else {
+                                onResetPinWithFreshAuth(newPin, confirmEmail.ifBlank { null })
                                 showForgotDialog = false
                                 onUnlocked()
                             }
@@ -801,12 +834,27 @@ fun TwoFactorGateScreen(
                 } else {
                     Button(
                         onClick = {
-                            showForgotDialog = false
-                            onSignOut()
+                            reAuthBusy = true
+                            resetError = null
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    reAuthBusy = false
+                                    recentlyAuthenticated = true
+                                },
+                                onAuthError = {
+                                    reAuthBusy = false
+                                    resetError = it
+                                },
+                                onAuthCancelled = { reAuthBusy = false },
+                                scope = scope
+                            )
                         },
+                        enabled = !reAuthBusy,
                         colors = ButtonDefaults.buttonColors(containerColor = ModEmerald)
                     ) {
-                        Text(strings.signOut, color = Color.White)
+                        Text(strings.signInWithGoogle, color = Color.White)
                     }
                 }
             },
@@ -832,15 +880,15 @@ fun TwoFactorGateScreen(
             Icon(Icons.Default.Lock, contentDescription = null, tint = ModEmerald, modifier = Modifier.size(48.dp))
             Spacer(Modifier.height(12.dp))
             Text(
-                text = if (lang == AppLanguage.AR) "التحقق بخطوتين (MOOD 2FA)" else "Two-Step Verification",
+                text = if (lang == AppLanguage.AR) "قفل الأمان (MOOD PIN)" else "MOOD Security PIN",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(16.dp))
             OutlinedTextField(
                 value = pin,
-                onValueChange = { pin = it.filter { c -> c.isDigit() }.take(8) },
-                label = { Text(if (lang == AppLanguage.AR) "أدخل رمز الحماية PIN" else "Enter 2FA PIN") },
+                onValueChange = { pin = it.filter { c -> c.isDigit() }.take(6) },
+                label = { Text(strings.securityPinLabel) },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 singleLine = true,
@@ -853,7 +901,13 @@ fun TwoFactorGateScreen(
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = {
-                    if (pin == expectedPin) {
+                    val ok = SecurityHashHelper.verifyUserPin(
+                        pinSalt = userPrivate.pinSalt,
+                        pinHash = userPrivate.pinHash,
+                        legacyPlainPin = userPrivate.twoFactorPin,
+                        candidatePin = pin
+                    )
+                    if (ok) {
                         onUnlocked()
                     } else {
                         error = if (lang == AppLanguage.AR) "الرمز غير صحيح" else "Incorrect PIN"
