@@ -1,33 +1,33 @@
 {
   "project_info": {
-    "project_number": "614252786870",
-    "project_id": "gen-lang-client-0096194623",
-    "storage_bucket": "gen-lang-client-0096194623.firebasestorage.app"
+    "project_number": "841119959287",
+    "project_id": "sudan-6e284",
+    "storage_bucket": "sudan-6e284.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:614252786870:android:2aa29ab1a04cf8dd8c2217",
+        "mobilesdk_app_id": "1:841119959287:android:7744bf8a6782a0b2796bf2",
         "android_client_info": {
-          "package_name": "com.jamal.mood.sdn"
+          "package_name": "com.aistudio.mod.sdnchat"
         }
       },
       "oauth_client": [
         {
-          "client_id": "614252786870-hrd3ba85b578nsdg483mdt5tfrfd0g6c.apps.googleusercontent.com",
+          "client_id": "841119959287-kbqa8l6d0eumbmt8lsbsu6hdmm9hfjvo.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyARJk4_mnrv_V-Jwj0lsD-qOpcPeq64fz4"
+          "current_key": "AIzaSyDN_GteVYke1Lf7rlyfEMSr6KPe4kp_ago"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "614252786870-hrd3ba85b578nsdg483mdt5tfrfd0g6c.apps.googleusercontent.com",
+              "client_id": "841119959287-kbqa8l6d0eumbmt8lsbsu6hdmm9hfjvo.apps.googleusercontent.com",
               "client_type": 3
             }
           ]
