@@ -28,6 +28,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+      - name: Get SHA-1
+        run: gradle signingReport
 
       - name: Build Debug APK
         run: gradle assembleDebug
