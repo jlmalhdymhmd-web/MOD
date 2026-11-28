@@ -1,0 +1,6 @@
+{
+  "name": "MOOD",
+  "description": "Sudanese social messaging platform with real-time chats, groups, channels, stories, bots, Digital Wallet, Premium, and MOOD AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

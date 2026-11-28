@@ -1,0 +1,430 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account, phone number, 2FA, wallet balance, premium status, and privacy preferences",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "username": { "type": "string", "description": "Unique MOOD username" },
+        "displayName": { "type": "string", "description": "User full display name" },
+        "firstName": { "type": "string", "description": "User first name" },
+        "lastName": { "type": "string", "description": "User last name" },
+        "bio": { "type": "string", "description": "User biography" },
+        "phone": { "type": "string", "description": "Local phone digits" },
+        "countryCode": { "type": "string", "description": "International dial code" },
+        "email": { "type": "string", "description": "Optional recovery email" },
+        "avatarKey": { "type": "string", "description": "Preset avatar identifier" },
+        "twoFactorEnabled": { "type": "boolean", "description": "Whether optional 2FA PIN lock is active" },
+        "twoFactorPin": { "type": "string", "description": "Optional 2FA PIN code" },
+        "privacyLastSeen": { "type": "string", "enum": ["EVERYONE", "CONTACTS", "NOBODY"] },
+        "privacyOnline": { "type": "string", "enum": ["EVERYONE", "CONTACTS", "NOBODY"] },
+        "privacyAvatar": { "type": "string", "enum": ["EVERYONE", "CONTACTS", "NOBODY"] },
+        "privacyCalls": { "type": "string", "enum": ["EVERYONE", "CONTACTS", "NOBODY"] },
+        "privacyStories": { "type": "string", "enum": ["EVERYONE", "CONTACTS", "ONLY_ME"] },
+        "blockedUserIds": { "type": "array", "description": "Blocked UIDs" },
+        "mutedChatIds": { "type": "array", "description": "Muted chat/group/channel IDs" },
+        "banned": { "type": "boolean", "description": "Admin moderation flag" },
+        "profileViews": { "type": "integer", "description": "Total profile views" },
+        "walletBalance": { "type": "integer", "description": "MOOD Coins wallet balance" },
+        "lastClaimedTxId": { "type": "string", "description": "Last claimed incoming transfer txId" },
+        "isPremium": { "type": "boolean", "description": "Whether MOOD Premium subscription is active" },
+        "verifiedBadge": { "type": "boolean", "description": "Green Verification Badge flag" },
+        "premiumPlan": { "type": "string", "enum": ["NONE", "MONTHLY", "YEARLY", "VIP"] },
+        "premiumExpiresAtMillis": { "type": "integer", "description": "Premium expiration timestamp in ms" },
+        "selectedThemeKey": { "type": "string", "enum": ["EMERALD_CLASSIC", "NILE_GOLD", "OBSIDIAN_VIP", "SAVANNA_MINT"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "username", "displayName", "countryCode", "twoFactorEnabled", "banned", "walletBalance", "isPremium", "verifiedBadge", "createdAt", "updatedAt"]
+    },
+    "DirectoryUser": {
+      "title": "DirectoryUser",
+      "description": "Public discoverable MOOD user card without raw PII",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "bio": { "type": "string" },
+        "phoneHash": { "type": "string", "description": "SHA-256 hash of normalized phone number for transfer lookup" },
+        "avatarKey": { "type": "string" },
+        "avatarBase64": { "type": "string" },
+        "online": { "type": "boolean" },
+        "showLastSeen": { "type": "boolean" },
+        "showOnlineStatus": { "type": "boolean" },
+        "discoverable": { "type": "boolean" },
+        "banned": { "type": "boolean" },
+        "isPremium": { "type": "boolean" },
+        "verifiedBadge": { "type": "boolean" },
+        "profileViews": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "displayName", "discoverable", "banned", "createdAt", "updatedAt"]
+    },
+    "DirectChat": {
+      "title": "DirectChat",
+      "description": "Direct 1-to-1 or Saved Messages conversation",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "lastMessage": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "pinnedMessageId": { "type": "string" },
+        "pinnedMessageText": { "type": "string" },
+        "typingUserId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "participantIds", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message inside a direct chat",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "text": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "MUSIC", "FILE", "LOCATION", "STICKER", "CALL"] },
+        "mediaData": { "type": "string" },
+        "mediaName": { "type": "string" },
+        "durationSec": { "type": "integer" },
+        "locationLat": { "type": "number" },
+        "locationLng": { "type": "number" },
+        "replyToId": { "type": "string" },
+        "replyToText": { "type": "string" },
+        "forwardedFrom": { "type": "string" },
+        "reactions": { "type": "object" },
+        "readBy": { "type": "array" },
+        "edited": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "senderId", "senderName", "participantIds", "messageType", "createdAt", "updatedAt"]
+    },
+    "GroupRoom": {
+      "title": "GroupRoom",
+      "description": "Public or private group conversation",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
+        "memberIds": { "type": "array" },
+        "adminIds": { "type": "array" },
+        "bannedIds": { "type": "array" },
+        "memberCount": { "type": "integer" },
+        "messageCount": { "type": "integer" },
+        "viewCount": { "type": "integer" },
+        "pinnedMessageText": { "type": "string" },
+        "allowMembersSend": { "type": "boolean" },
+        "allowMembersMedia": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "visibility", "memberIds", "adminIds", "createdAt", "updatedAt"]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Message in a group room",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "groupVisibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
+        "memberIds": { "type": "array" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "MUSIC", "FILE", "LOCATION", "STICKER"] },
+        "mediaData": { "type": "string" },
+        "mediaName": { "type": "string" },
+        "durationSec": { "type": "integer" },
+        "replyToId": { "type": "string" },
+        "replyToText": { "type": "string" },
+        "reactions": { "type": "object" },
+        "edited": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "groupVisibility", "memberIds", "senderId", "senderName", "messageType", "createdAt", "updatedAt"]
+    },
+    "BroadcastChannel": {
+      "title": "BroadcastChannel",
+      "description": "Public or private broadcast channel",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
+        "adminIds": { "type": "array" },
+        "subscriberIds": { "type": "array" },
+        "subscriberCount": { "type": "integer" },
+        "postCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "visibility", "adminIds", "subscriberIds", "createdAt", "updatedAt"]
+    },
+    "ChannelPost": {
+      "title": "ChannelPost",
+      "description": "Broadcast post inside a channel",
+      "type": "object",
+      "properties": {
+        "channelId": { "type": "string" },
+        "channelVisibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
+        "subscriberIds": { "type": "array" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "text": { "type": "string" },
+        "mediaData": { "type": "string" },
+        "mediaName": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "FILE", "AUDIO"] },
+        "viewCount": { "type": "integer" },
+        "commentCount": { "type": "integer" },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["channelId", "channelVisibility", "subscriberIds", "authorId", "authorName", "mediaType", "createdAt", "updatedAt"]
+    },
+    "ChannelComment": {
+      "title": "ChannelComment",
+      "description": "Comment on a channel post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "channelVisibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
+        "subscriberIds": { "type": "array" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "channelId", "channelVisibility", "subscriberIds", "authorId", "authorName", "text", "createdAt", "updatedAt"]
+    },
+    "SmartBot": {
+      "title": "SmartBot",
+      "description": "Custom developer bot",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "description": { "type": "string" },
+        "botType": { "type": "string", "enum": ["AUTO_REPLY", "GROUP_ADMIN", "AI", "WEBHOOK"] },
+        "webhookUrl": { "type": "string" },
+        "apiToken": { "type": "string" },
+        "autoReplyKeyword": { "type": "string" },
+        "autoReplyResponse": { "type": "string" },
+        "active": { "type": "boolean" },
+        "discoverable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "username", "displayName", "botType", "active", "discoverable", "createdAt", "updatedAt"]
+    },
+    "StoryItem": {
+      "title": "StoryItem",
+      "description": "24-hour expiring status story",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "caption": { "type": "string" },
+        "mediaData": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "MUSIC"] },
+        "musicTitle": { "type": "string" },
+        "bgColorHex": { "type": "string" },
+        "privacy": { "type": "string", "enum": ["EVERYONE", "CONTACTS", "ONLY_ME"] },
+        "viewerIds": { "type": "array" },
+        "viewerNames": { "type": "object" },
+        "viewCount": { "type": "integer" },
+        "expiresAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "authorName", "mediaType", "privacy", "expiresAtMillis", "createdAt", "updatedAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "Voice or video call log and signaling session",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string" },
+        "callerName": { "type": "string" },
+        "calleeId": { "type": "string" },
+        "calleeName": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "callType": { "type": "string", "enum": ["VOICE", "VIDEO"] },
+        "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED", "MISSED"] },
+        "durationSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerId", "callerName", "calleeId", "calleeName", "participantIds", "callType", "status", "createdAt", "updatedAt"]
+    },
+    "ModReport": {
+      "title": "ModReport",
+      "description": "Content or user abuse report for Admin review",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "targetId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["USER", "MESSAGE", "GROUP", "CHANNEL"] },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED", "DISMISSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetId", "targetType", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "AppGlobalConfig": {
+      "title": "AppGlobalConfig",
+      "description": "Platform-wide configuration managed by app owner",
+      "type": "object",
+      "properties": {
+        "publicConfig": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "registrationOpen": { "type": "boolean" },
+        "announcement": { "type": "string" },
+        "maxMessageLength": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["publicConfig", "maintenanceMode", "registrationOpen", "maxMessageLength", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "MOOD Digital Wallet ledger transaction record",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "toName": { "type": "string" },
+        "amount": { "type": "integer" },
+        "txType": { "type": "string", "enum": ["TRANSFER", "TOPUP", "ADMIN_ADJUST", "PREMIUM_SUBSCRIPTION"] },
+        "note": { "type": "string" },
+        "claimedByRecipient": { "type": "boolean" },
+        "participantIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "fromName", "toName", "amount", "txType", "claimedByRecipient", "participantIds", "createdAt", "updatedAt"]
+    },
+    "TopUpRequest": {
+      "title": "TopUpRequest",
+      "description": "Wallet recharge / top-up request with payment receipt for Admin approval",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "amount": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["BANKAK", "CARD", "FAWRY", "OTHER"] },
+        "referenceNumber": { "type": "string" },
+        "receiptImageBase64": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "displayName", "amount", "paymentMethod", "status", "createdAt", "updatedAt"]
+    },
+    "AdminSecretConfig": {
+      "title": "AdminSecretConfig",
+      "description": "Owner-only salted SHA-256 hash for hidden Super-Admin passcode verification",
+      "type": "object",
+      "properties": {
+        "salt": { "type": "string" },
+        "passcodeHash": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["salt", "passcodeHash", "ownerUid", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user account, phone, 2FA, wallet balance, premium status, and privacy settings"
+    },
+    "/directory/{userId}": {
+      "schema": { "$ref": "#/entities/DirectoryUser" },
+      "description": "Public discoverable MOOD user cards"
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/DirectChat" },
+      "description": "Direct 1-to-1 and Saved Messages chats"
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside direct chats"
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupRoom" },
+      "description": "Public and private groups"
+    },
+    "/groups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Messages inside group rooms"
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/BroadcastChannel" },
+      "description": "Public and private broadcast channels"
+    },
+    "/channels/{channelId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/ChannelPost" },
+      "description": "Posts published to broadcast channels"
+    },
+    "/channels/{channelId}/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ChannelComment" },
+      "description": "Comments on channel posts"
+    },
+    "/bots/{botId}": {
+      "schema": { "$ref": "#/entities/SmartBot" },
+      "description": "Developer bots and webhook/AI integrations"
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/StoryItem" },
+      "description": "24-hour expiring user stories"
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "Voice and video call history and active sessions"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModReport" },
+      "description": "Abuse reports for Admin review"
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppGlobalConfig" },
+      "description": "Global platform configuration"
+    },
+    "/wallet_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Wallet transfers, top-up credits, admin adjustments, and premium subscription payments"
+    },
+    "/topup_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/TopUpRequest" },
+      "description": "User top-up / recharge requests with payment receipts pending admin approval"
+    },
+    "/admin_secrets/{secretId}": {
+      "schema": { "$ref": "#/entities/AdminSecretConfig" },
+      "description": "Owner-only salted SHA-256 master passcode hash"
+    }
+  }
+}
